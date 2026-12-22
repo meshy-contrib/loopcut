@@ -11,6 +11,7 @@ from .. import config, credentials
 _IMAGE = {"prompt": {"type": "string", "minLength": 1, "maxLength": 32000},
           "size": {"type": "string", "enum": ["1024x1024", "1536x1024", "1024x1536"]},
           "quality": {"type": "string", "enum": ["low", "medium", "high", "auto"]}}
+_MESHY_TEXTURE = {"should_texture": {"type": "boolean", "description": "Generate textures (default true)."}}
 
 
 def _file(field, accept, max_mb):
@@ -18,7 +19,7 @@ def _file(field, accept, max_mb):
 
 
 def _tool(name, title, description, kind, provider, key, data_class, properties, required,
-          files, output_type, formats, apply, latency="seconds"):
+          files, output_type, formats, apply, latency="seconds", *, managed=True):
     return {"name": name, "namespace": "loopcut_cloud", "version": 1, "title": title,
             "description": description, "kind": kind, "status": "beta", "available": False,
             "unavailable_reason": "disabled",
@@ -26,7 +27,7 @@ def _tool(name, title, description, kind, provider, key, data_class, properties,
                              "additionalProperties": False},
             "file_inputs": files, "output": {"type": output_type, "formats": formats},
             "apply": apply, "cost": None, "latency": latency, "approval": {"confirm_over_credits": 50},
-            "backends": ["managed", "byok"],
+            "backends": ["managed", "byok"] if managed else ["byok"],
             "byok": {"provider": provider, "key_name": key, "data_class": data_class}}
 
 
@@ -49,6 +50,20 @@ _TOOLS = (
            "quad": {"type": "boolean"}}, [],
           [_file("model", ["model/gltf-binary", "model/obj"], 150)],
           "model_3d", ["glb", "fbx"], "import_model", "minutes"),
+    _tool("meshy_text_to_3d", "Meshy text to 3D", "Generate a GLB model from a text prompt with Meshy.",
+          "gen", "meshy", "MESHY_API_KEY", "C",
+          {"prompt": {"type": "string", "minLength": 1, "maxLength": 800}, **_MESHY_TEXTURE},
+          ["prompt"], [], "model_3d", ["glb"], "import_model", "minutes", managed=False),
+    _tool("meshy_image_to_3d", "Meshy image to 3D", "Generate a GLB model from one image with Meshy.",
+          "gen", "meshy", "MESHY_API_KEY", "C", _MESHY_TEXTURE, [],
+          [_file("reference", ["image/png", "image/jpeg"], 20)],
+          "model_3d", ["glb"], "import_model", "minutes", managed=False),
+    _tool("meshy_remesh", "Meshy remesh",
+          "Remesh a GLB with Meshy at an optional target face count. Triangles return GLB; quads return FBX.",
+          "assist", "meshy", "MESHY_API_KEY", "C",
+          {"face_limit": {"type": "integer", "minimum": 100, "maximum": 300000}, "quad": {"type": "boolean"}},
+          [], [_file("model", ["model/gltf-binary"], 100)],
+          "model_3d", ["glb", "fbx"], "import_model", "minutes", managed=False),
     _tool("voice_line", "Voice line", "Speak one text line using a Gemini prebuilt voice. Requires paid Gemini API.",
           "gen", "gemini", "GEMINI_API_KEY", "B",
           {"text": {"type": "string", "minLength": 1, "maxLength": 8000},

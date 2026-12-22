@@ -17,7 +17,7 @@ from contextlib import contextmanager
 from pathlib import Path
 
 FILE_NAME = "credentials.json"
-VENDOR_KEY_NAMES = ("OPENAI_API_KEY", "FAL_KEY", "GEMINI_API_KEY", "ELEVENLABS_API_KEY")
+VENDOR_KEY_NAMES = ("OPENAI_API_KEY", "FAL_KEY", "MESHY_API_KEY", "GEMINI_API_KEY", "ELEVENLABS_API_KEY")
 _WRITE_LOCK = threading.Lock()
 
 

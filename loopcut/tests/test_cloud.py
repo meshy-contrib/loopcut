@@ -840,6 +840,17 @@ class OwnKeyFirstTest(unittest.TestCase):
         self.assertEqual(routes, {'image_generate': 'managed', 'image_edit': 'byok', 'image_to_3d': 'byok',
                                   'retopology': 'byok'})
 
+    def test_meshy_remains_own_key_only_with_funded_account(self):
+        value = manifest(tool('image_to_3d'), account={'credits': {'balance': 100},
+                                                       'settings': {'private_mode': False}})
+        expected = {'meshy_text_to_3d': 'byok', 'meshy_image_to_3d': 'byok', 'meshy_remesh': 'byok'}
+        self.assertEqual(self.routes(value), {'image_to_3d': 'managed'})
+        for key_first in (True, False):
+            self.assertEqual(self.routes(value, keys=['MESHY_API_KEY'], first={'MESHY_API_KEY': key_first}),
+                             {'image_to_3d': 'managed', **expected})
+        self.assertEqual(self.routes(value, keys=['MESHY_API_KEY'], policy={'private_mode': True}),
+                         {'image_to_3d': 'managed'})
+
     def test_private_mode_no_generation_and_coming_soon_still_hide_a_checked_key(self):
         sfx = tool('sfx', byok={'provider': 'elevenlabs', 'key_name': 'ELEVENLABS_API_KEY', 'data_class': 'C'})
         self.assertNotIn('sfx', self.routes(manifest(sfx), keys=['ELEVENLABS_API_KEY']))  # manifest(): Private mode on.

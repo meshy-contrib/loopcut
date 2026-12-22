@@ -72,6 +72,8 @@ _plan_models: dict = {"rows": [], "account": (), "at": 0.0, "fetching": False, "
 VENDOR_ROWS = (
     ("OPENAI_API_KEY", "OpenAI", "openai_vendor_key", "Image generation and editing · Private (A)", "openai_key_first"),
     ("FAL_KEY", "fal", "fal_vendor_key", "Image to 3D · Private (A); retopology · Longer retention (B)", "fal_key_first"),
+    ("MESHY_API_KEY", "Meshy", "meshy_vendor_key",
+     "Text and image to 3D, remeshing · May train (C)", "meshy_key_first"),
     ("GEMINI_API_KEY", "Google Gemini", "gemini_vendor_key",
      "Voice lines · Paid API only, kept 55 days (B); free tier may train (D)", "gemini_key_first"),
     ("ELEVENLABS_API_KEY", "ElevenLabs", "elevenlabs_vendor_key",
@@ -93,6 +95,7 @@ def _vendor_callbacks(name):
 
 _get_openai_key, _set_openai_key = _vendor_callbacks("OPENAI_API_KEY")
 _get_fal_key, _set_fal_key = _vendor_callbacks("FAL_KEY")
+_get_meshy_key, _set_meshy_key = _vendor_callbacks("MESHY_API_KEY")
 _get_gemini_key, _set_gemini_key = _vendor_callbacks("GEMINI_API_KEY")
 _get_elevenlabs_key, _set_elevenlabs_key = _vendor_callbacks("ELEVENLABS_API_KEY")
 
@@ -427,6 +430,9 @@ class LoopcutPreferences(bpy.types.AddonPreferences):
     fal_vendor_key: bpy.props.StringProperty(
         name="fal", subtype="PASSWORD", options={"SKIP_SAVE"}, get=_get_fal_key, set=_set_fal_key,
         description="Set or replace your fal key; environment FAL_KEY takes precedence")
+    meshy_vendor_key: bpy.props.StringProperty(
+        name="Meshy", subtype="PASSWORD", options={"SKIP_SAVE"}, get=_get_meshy_key, set=_set_meshy_key,
+        description="Set or replace your Meshy key; environment MESHY_API_KEY takes precedence")
     gemini_vendor_key: bpy.props.StringProperty(
         name="Google Gemini", subtype="PASSWORD", options={"SKIP_SAVE"}, get=_get_gemini_key, set=_set_gemini_key,
         description="Paid Gemini API key for voice lines; environment GEMINI_API_KEY takes precedence")
@@ -440,6 +446,9 @@ class LoopcutPreferences(bpy.types.AddonPreferences):
     fal_key_first: bpy.props.BoolProperty(
         name="Use this key instead of credits", default=True, update=_key_first_changed,
         description="On: fal tools use this key even with Loopcut credits. Off: credits first, then this key")
+    meshy_key_first: bpy.props.BoolProperty(
+        name="Use this key instead of credits", default=True, update=_key_first_changed,
+        description="Meshy tools use this key only and do not spend Loopcut credits")
     gemini_key_first: bpy.props.BoolProperty(
         name="Use this key instead of credits", default=True, update=_key_first_changed,
         description="On: Gemini tools use this key even with Loopcut credits. Off: credits first, then this key")

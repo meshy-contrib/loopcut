@@ -13,10 +13,10 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from .. import config, credentials
-from . import catalog, elevenlabs, fal, gemini, openai
+from . import catalog, elevenlabs, fal, gemini, meshy, openai
 from .http import ByokError, Client
 
-_ADAPTERS = {"openai": openai, "fal": fal, "gemini": gemini, "elevenlabs": elevenlabs}
+_ADAPTERS = {"openai": openai, "fal": fal, "gemini": gemini, "elevenlabs": elevenlabs, "meshy": meshy}
 _MIMES = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg",
           ".glb": "model/gltf-binary", ".obj": "model/obj"}
 _SUFFIXES = {"image/png": ".png", "model/gltf-binary": ".glb", "model/vnd.fbx": ".fbx",
@@ -130,7 +130,7 @@ def run(tool_name, input, files, out_dir, *, transport=None, no_generation=None,
             raise ByokError("invalid_input", "Unknown BYOK tool", field="tool")
         vendor = descriptor["byok"]["provider"]
         adapter = _ADAPTERS[vendor]
-        model = fal.MODELS[tool_name] if vendor == "fal" else adapter.MODEL
+        model = adapter.MODELS[tool_name] if vendor in ("fal", "meshy") else adapter.MODEL
         job["provenance"] = {"job_id": job_id, "tool": tool_name, "vendor": vendor, "model": model,
                              "kind": descriptor["kind"], "backend": "byok",
                              "created_at": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")}

@@ -19,6 +19,13 @@ the adapter's local input contract. Account no-generation applies until `LOOPCUT
 or the local preference explicitly overrides it. Managed availability is still subject to server
 enforcement. Services off disables managed routes; premium skills off removes all served skills.
 
+Add a Meshy key there or set `MESHY_API_KEY` to enable `meshy_text_to_3d`, `meshy_image_to_3d`,
+and `meshy_remesh`. These tools use Meshy credits, not Loopcut credits, and do not replace
+fal's tools. Generation uses Meshy's `latest` geometry model, with textures by default
+(`should_texture: false` makes a mesh only). Remesh takes a GLB and returns GLB for triangles
+or FBX for quads. Private mode blocks Meshy tools because non-Enterprise content may be used
+for model training.
+
 Chat completions and Codex dynamic tools use `loopcut_cloud__<name>`. The Responses adapter
 uses a separate `loopcut_cloud` namespace and converts calls and replays back to that dispatch
 name. Resolve and apply run in the main-thread pump; the runner waits on the agent thread.

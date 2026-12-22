@@ -24,9 +24,9 @@ from unittest.mock import patch
 ADDONS = Path(__file__).resolve().parents[2] / "scripts" / "addons_core"
 sys.path.insert(0, str(ADDONS))
 
-from loopcut import config, credentials  # noqa: E402
+from loopcut import __loopcut_version__, config, credentials  # noqa: E402
 from loopcut.byok import catalog, choose_backend, descriptors, run  # noqa: E402
-from loopcut.byok import elevenlabs, fal, gemini, openai  # noqa: E402
+from loopcut.byok import elevenlabs, fal, gemini, meshy, openai  # noqa: E402
 from loopcut.byok.http import ByokError, Client, Response, urllib_transport  # noqa: E402
 
 PNG = b"\x89PNG\r\n\x1a\nmock image payload"
@@ -207,6 +207,92 @@ class ByokTest(unittest.TestCase):
         self.assert_fal_calls(fake, "tripo3d/tripo/remesh",
                               {"mesh_url": "data:model/gltf-binary;base64," + base64.b64encode(GLB).decode(),
                                "face_limit": 2000, "quad": True})
+
+    def test_meshy_submit_poll_download(self):
+        cases = (
+            ("meshy_text_to_3d", "text-to-3d", {"prompt": "a chair", "should_texture": False}, {},
+             {"prompt": "a chair", "should_texture": False, "ai_model": "latest"}, "glb"),
+            ("meshy_image_to_3d", "image-to-3d", {}, {"reference": self.reference},
+             {"image_url": "data:image/png;base64," + base64.b64encode(PNG).decode(),
+              "ai_model": "latest", "should_texture": True, "texture_model": "meshy-7"}, "glb"),
+            ("meshy_remesh", "remesh", {}, {"model": self.model},
+             {"model_url": "data:model/gltf-binary;base64," + base64.b64encode(GLB).decode(),
+              "topology": "triangle"}, "glb"),
+            ("meshy_remesh", "remesh", {"face_limit": 2000, "quad": True}, {"model": self.model},
+             {"model_url": "data:model/gltf-binary;base64," + base64.b64encode(GLB).decode(),
+              "topology": "quad", "target_polycount": 2000}, "fbx"),
+        )
+        for tool, endpoint, inputs, files, payload, fmt in cases:
+            with self.subTest(tool=tool, fmt=fmt):
+                url = f"https://assets.meshy.ai/signed/model.{fmt}?signature=test"
+                data, mime = (GLB, "model/gltf-binary") if fmt == "glb" else (FBX, "model/vnd.fbx")
+                fake = FakeTransport(reply({"id": "task_123", "status": "PENDING"}, status=202),
+                                     reply({"status": "IN_PROGRESS"}),
+                                     reply({"status": "SUCCEEDED", "output": {"model_urls": {fmt: url}}}),
+                                     Response(200, {}, data))
+                job = self.job(tool, fake, inputs, files, no_generation=endpoint == "remesh")
+                self.assert_output(job, data, "model_3d", mime, "meshy", "remesh" if endpoint == "remesh" else "latest")
+                self.assertEqual(job["outputs"][0]["meta"]["request_id"], "task_123")
+                self.assertEqual(Path(job["outputs"][0]["path"]).suffix, "." + fmt)
+                task_url = "https://api.meshy.ai/openapi/v2/tasks/task_123"
+                self.assertEqual([(call["method"], call["url"]) for call in fake.calls],
+                                 [("POST", "https://api.meshy.ai/openapi/v2/" + endpoint),
+                                  ("GET", task_url), ("GET", task_url), ("GET", url)])
+                self.assertEqual(json.loads(fake.calls[0]["body"]), {**payload, "target_formats": [fmt]})
+                for call in fake.calls[:-1]:
+                    self.assertEqual(call["headers"]["Authorization"], "Bearer test-MESHY_API_KEY")
+                    self.assertEqual(call["headers"]["User-Agent"], "loopcut/" + ".".join(map(str, __loopcut_version__)))
+                self.assertEqual(fake.calls[-1]["headers"], {})
+
+    def test_meshy_failed_poll_or_output_stays_sanitized(self):
+        start = reply({"id": "task_123", "status": "PENDING"})
+        for final in ({"status": "FAILED", "task_error": {"message": "test-MESHY_API_KEY"}},
+                      {"status": "CANCELED"}, {"status": "SUCCEEDED", "output": {"model_urls": {"glb": ""}}},
+                      {"status": "SUCCEEDED", "output": {"model_urls": {"glb": "http://assets.meshy.ai/model.glb"}}}):
+            with self.subTest(final=final):
+                fake = FakeTransport(start, reply(final))
+                job = self.job("meshy_text_to_3d", fake, {"prompt": "a chair"})
+                self.assertEqual(job["error"]["code"], "vendor_failed")
+                self.assertEqual(job["outputs"], [])
+                self.assertNotIn("test-MESHY_API_KEY", json.dumps(job))
+        model = reply({"status": "SUCCEEDED", "output": {"model_urls": {"glb": "https://assets.meshy.ai/model.glb"}}})
+        for data in (b"", FBX):
+            with self.subTest(data=data):
+                job = self.job("meshy_text_to_3d", FakeTransport(start, model, Response(200, {}, data)),
+                               {"prompt": "a chair"})
+                self.assertEqual(job["error"]["code"], "vendor_failed")
+                self.assertEqual(job["outputs"], [])
+
+    def test_meshy_polling_limit_and_unsafe_task_id(self):
+        fake = FakeTransport(reply({"id": "task_123", "status": "PENDING"}),
+                             reply({"status": "IN_PROGRESS"}), reply({"status": "IN_PROGRESS"}))
+        delays = []
+        with self.assertRaisesRegex(ByokError, "polling limit"):
+            meshy.execute("meshy_text_to_3d", {"prompt": "a chair"}, {}, Client(fake), "test-key",
+                          sleep=delays.append, max_polls=2, poll_interval=3)
+        self.assertEqual(delays, [3, 3])
+        self.assertEqual(len(fake.calls), 3)
+        fake = FakeTransport(reply({"id": "../other", "status": "PENDING"}))
+        job = self.job("meshy_text_to_3d", fake, {"prompt": "a chair"})
+        self.assertRegex(job["error"]["message"], "invalid task ID")
+        self.assertEqual(len(fake.calls), 1)
+
+    def test_meshy_rejects_missing_inputs_or_policy_before_network(self):
+        fake = FakeTransport()
+        for tool, inputs, files, policy, error in (
+            ("meshy_text_to_3d", {"prompt": ""}, {}, {}, "invalid_input"),
+            ("meshy_image_to_3d", {}, {}, {}, "invalid_input"),
+            ("meshy_remesh", {"face_limit": 99}, {"model": self.model}, {}, "invalid_input"),
+            ("meshy_text_to_3d", {"prompt": "a chair"}, {}, {"no_generation": True}, "generation_disabled"),
+            ("meshy_remesh", {}, {"model": self.model}, {"private_mode": True}, "private_mode"),
+        ):
+            with self.subTest(tool=tool, error=error):
+                job = self.job(tool, fake, inputs, files, **policy)
+                self.assertEqual(job["error"]["code"], error)
+        credentials.clear_vendor_key("MESHY_API_KEY")
+        job = self.job("meshy_text_to_3d", fake, {"prompt": "a chair"})
+        self.assertEqual(job["error"]["code"], "byok_key_missing")
+        self.assertEqual(fake.calls, [])
 
     def test_fal_remesh_falls_back_to_the_matching_model_urls_entry(self):
         for quad, data, chosen in ((True, FBX, "fbx"), (False, GLB, "glb")):
@@ -489,6 +575,9 @@ class CatalogTest(unittest.TestCase):
                     "image_edit": ("gen", "image", "add_image_reference", "A"),
                     "image_to_3d": ("gen", "model_3d", "import_model", "A"),
                     "retopology": ("assist", "model_3d", "import_model", "B"),
+                    "meshy_text_to_3d": ("gen", "model_3d", "import_model", "C"),
+                    "meshy_image_to_3d": ("gen", "model_3d", "import_model", "C"),
+                    "meshy_remesh": ("assist", "model_3d", "import_model", "C"),
                     "voice_line": ("gen", "audio", "add_audio_strip", "B"),
                     "sfx": ("gen", "audio", "add_audio_strip", "C")}
         self.assertEqual({tool["name"] for tool in tools}, set(expected))
@@ -498,7 +587,12 @@ class CatalogTest(unittest.TestCase):
             self.assertEqual(tool["version"], 1)
             self.assertIn(tool["status"], ("live", "beta", "coming_soon"))
             self.assertIn(tool["latency"], ("seconds", "minutes", "long"))
-            self.assertEqual(tool["backends"], ["managed", "byok"])
+            if tool["name"].startswith("meshy_"):
+                self.assertEqual(tool["backends"], ["byok"])
+                self.assertEqual(tool["byok"]["provider"], "meshy")
+                self.assertEqual(tool["byok"]["key_name"], "MESHY_API_KEY")
+            else:
+                self.assertEqual(tool["backends"], ["managed", "byok"])
             self.assertEqual(set(tool["byok"]), {"provider", "key_name", "data_class"})
             self.assertIn(tool["byok"]["key_name"], credentials.VENDOR_KEY_NAMES)
             self.assertEqual((tool["kind"], tool["output"]["type"], tool["apply"], tool["byok"]["data_class"]), expected[tool["name"]])
